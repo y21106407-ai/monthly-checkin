@@ -1,0 +1,358 @@
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f8fc">
+<title>月度打卡</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f8fc;color:#333749;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.app{max-width:520px;margin:auto;padding:calc(18px + env(safe-area-inset-top)) 16px calc(30px + env(safe-area-inset-bottom))}
+header{text-align:center;margin-bottom:20px}
+h1{font-size:24px;margin:12px 0 6px}
+header p,.settings p,footer{color:#9297a4;font-size:13px}
+button{font:inherit;border:0;cursor:pointer}
+.toolbar{display:flex;justify-content:space-between;align-items:center;margin:22px 0}
+.toolbar button{width:40px;height:40px;border-radius:12px;background:#fff;font-size:24px}
+.card{background:#fff;border-radius:18px;padding:18px;margin:0 0 15px;box-shadow:0 3px 18px #242e4809}
+.head{display:flex;align-items:center;gap:9px}
+.dot{width:12px;height:12px;border-radius:50%}
+.name{font-weight:650;flex:1;text-align:left;background:none;color:inherit;padding:5px 0}
+.count{font-size:12px;color:#9297a4}
+.icon-btn{background:none;color:#8e95a3;padding:7px;font-size:17px}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px 5px;margin-top:17px}
+.day{width:100%;aspect-ratio:1;border-radius:50%;background:#f0f1f5;color:#9da1ac;font-size:12px}
+.day.done{background:var(--color);color:#fff;font-weight:700}
+.day.future{opacity:.38;cursor:not-allowed}
+.day.today{outline:2px solid var(--color);outline-offset:2px}
+.progress{height:5px;background:#f0f1f5;border-radius:8px;overflow:hidden;margin-top:17px}
+.fill{height:100%;background:var(--color);border-radius:8px}
+.collapsed .details{display:none}
+.primary{width:100%;padding:14px;background:#8b9fe8;color:#fff;border-radius:13px;font-weight:600}
+.secondary{padding:11px 14px;border-radius:10px;background:#eef0fb;color:#5366b4;width:100%}
+input[type=text]{width:100%;border:1px solid #e6e8f0;border-radius:10px;padding:12px;font-size:15px}
+.label{font-size:13px;margin-top:15px}
+.palette{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0 20px}
+.swatch{width:30px;height:30px;border-radius:50%;border:3px solid #fff}
+.swatch.selected{outline:2px solid #454b5d}
+.settings{margin-top:24px}
+.settings h3{margin:0 0 10px}
+.setting-line{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #f1f2f5}
+.setting-line input[type=checkbox]{width:20px;height:20px;accent-color:#8b9fe8}
+.setting-line input[type=time]{font-size:16px;border:1px solid #e5e8f0;padding:7px;border-radius:8px}
+.hint{font-size:12px;color:#7c8291;margin:14px 0;min-height:17px}
+footer{text-align:center;margin-top:18px;line-height:1.6}
+</style>
+</head>
+<body>
+<main class="app">
+<header>
+<h1>🌷 我的月度打卡</h1>
+<p>每天一点点，积累小美好</p>
+</header>
+
+<section class="toolbar">
+<button id="prev" aria-label="上个月">‹</button>
+<strong id="month"></strong>
+<button id="next" aria-label="下个月">›</button>
+</section>
+
+<div id="projects"></div>
+
+<section class="card" id="form" hidden>
+<h3>新目标</h3>
+<input id="name" maxlength="40" placeholder="例如：阅读、运动、早睡">
+<div class="label">选择颜色</div>
+<div id="palette" class="palette"></div>
+<button class="primary" id="add">添加目标</button>
+</section>
+
+<button class="primary" id="showForm">＋ 添加目标</button>
+<p style="color:#8e95a3;font-size:12px;text-align:center">点击目标名称展开或收起；灰色未来日期不可打卡。</p>
+
+<section class="card settings">
+<h3>🔔 晚间打卡提醒</h3>
+<p>按设备当地时间提醒。只有页面保持打开时才能检测并尝试通知；关闭浏览器、锁屏或系统休眠时无法保证提醒。</p>
+<label class="setting-line">
+<span>启用提醒</span>
+<input id="reminderEnabled" type="checkbox">
+</label>
+<label class="setting-line">
+<span>提醒时间</span>
+<input id="reminderTime" type="time" value="21:00">
+</label>
+<div id="reminderStatus" class="hint"></div>
+<button class="secondary" id="saveReminder">保存提醒设置</button>
+</section>
+
+<footer>记录保存在当前浏览器中。清除浏览器网站数据可能导致记录丢失。</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const palette=['#8b9fe8','#e9a5a5','#83bda4','#e5bb67','#b59ad9','#83bcd4','#d59bbd','#9da7ac'];
+
+const key='checkin-native-v1';
+const reminderKey='checkin-reminder-v1';
+
+let data=[];
+try {
+ const parsed=JSON.parse(localStorage.getItem(key));
+ data=Array.isArray(parsed)?parsed:[];
+}catch{}
+
+let month=new Date();
+month.setDate(1);
+let color=palette[0];
+let expanded=new Set();
+
+const save=()=>localStorage.setItem(key,JSON.stringify(data));
+
+const monthKey=()=>`${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}`;
+
+const totalDays=()=>new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+
+const allowed=day=>
+ new Date(month.getFullYear(),month.getMonth(),day).getTime()
+ <=new Date().setHours(23,59,59,999)
+ &&
+ new Date(month.getFullYear(),month.getMonth(),day).getTime()
+ <=Date.now();
+
+function element(tag,cls,text){
+ const el=document.createElement(tag);
+ if(cls)el.className=cls;
+ if(text!==undefined)el.textContent=text;
+ return el;
+}
+
+function renderPalette(){
+ $('palette').replaceChildren(...palette.map(c=>{
+  let b=element('button','swatch'+(c===color?' selected':''));
+  b.style.background=c;
+  b.setAttribute('aria-label','选择颜色 '+c);
+  b.onclick=()=>{color=c;renderPalette()};
+  return b;
+ }));
+}
+
+function render(){
+ $('month').textContent=`${month.getFullYear()} 年 ${month.getMonth()+1} 月`;
+
+ const root=$('projects');
+ root.replaceChildren();
+
+ for(const item of data){
+  const days=(item.records||{})[monthKey()]||[];
+
+  const card=element('section','card'+(expanded.has(item.id)?'':' collapsed'));
+
+  const head=element('div','head');
+  const dot=element('span','dot');
+  dot.style.background=item.color;
+
+  const name=element('button','name',item.name);
+  name.onclick=()=>{
+   expanded.has(item.id)?expanded.delete(item.id):expanded.add(item.id);
+   render();
+  };
+
+  const count=element('span','count',`${days.filter(d=>d<=totalDays()).length}/${totalDays()} 天`);
+
+  const recolor=element('button','icon-btn','🎨');
+  recolor.title='切换目标颜色';
+  recolor.onclick=()=>{
+   item.color=palette[(palette.indexOf(item.color)+1)%palette.length];
+   save();
+   render();
+  };
+
+  const del=element('button','icon-btn','×');
+  del.title='删除目标';
+  del.onclick=()=>{
+   if(confirm(`删除「${item.name}」及其所有打卡记录？`)){
+    data=data.filter(x=>x.id!==item.id);
+    save();
+    render();
+   }
+  };
+
+  const arrow=element('button','icon-btn',expanded.has(item.id)?'⌃':'⌄');
+  arrow.onclick=name.onclick;
+
+  head.append(dot,name,count,recolor,del,arrow);
+  card.append(head);
+
+  const details=element('div','details');
+  const grid=element('div','days');
+
+  for(let day=1;day<=totalDays();day++){
+   const done=days.includes(day);
+   const future=!allowed(day);
+   const today=new Date().toDateString()===
+    new Date(month.getFullYear(),month.getMonth(),day).toDateString();
+
+   const circle=element('button',
+    'day'+(done?' done':'')+(future?' future':'')+(today?' today':''),
+    String(day));
+
+   circle.style.setProperty('--color',item.color);
+   circle.disabled=future;
+
+   circle.setAttribute('aria-label',
+    `${day}日${future?'尚未到来':done?'已打卡':'未打卡'}`);
+
+   circle.onclick=()=>{
+    item.records??={};
+    const arr=item.records[monthKey()]??[];
+    const idx=arr.indexOf(day);
+    idx>=0?arr.splice(idx,1):arr.push(day);
+    save();
+    render();
+   };
+
+   grid.append(circle);
+  }
+
+  const progress=element('div','progress');
+  const fill=element('div','fill');
+
+  fill.style.setProperty('--color',item.color);
+  fill.style.width=`${days.filter(d=>d<=totalDays()).length/totalDays()*100}%`;
+
+  progress.append(fill);
+  details.append(grid,progress);
+  card.append(details);
+  root.append(card);
+ }
+}
+
+$('prev').onclick=()=>{
+ month.setMonth(month.getMonth()-1);
+ render();
+};
+
+$('next').onclick=()=>{
+ month.setMonth(month.getMonth()+1);
+ render();
+};
+
+$('showForm').onclick=()=>{
+ $('form').hidden=!$('form').hidden;
+};
+
+$('add').onclick=()=>{
+ const name=$('name').value.trim();
+ if(!name)return alert('请输入目标名称');
+
+ const id=`${Date.now()}-${Math.random()}`;
+
+ data.push({id,name,color,records:{}});
+ expanded.add(id);
+ save();
+
+ $('name').value='';
+ $('form').hidden=true;
+ render();
+};
+
+let settings={enabled:false,time:'21:00',lastSent:''};
+
+try{
+ settings={...settings,...JSON.parse(localStorage.getItem(reminderKey))};
+}catch{}
+
+$('reminderEnabled').checked=settings.enabled;
+$('reminderTime').value=settings.time;
+
+function status(msg){
+ $('reminderStatus').textContent=msg;
+}
+
+function saveSettings(){
+ localStorage.setItem(reminderKey,JSON.stringify(settings));
+}
+
+function checkReminder(){
+ if(!settings.enabled)return;
+
+ const now=new Date();
+
+ const date=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+
+ const nowMinutes=now.getHours()*60+now.getMinutes();
+
+ const [h,m]=settings.time.split(':').map(Number);
+
+ if(nowMinutes<h*60+m || settings.lastSent===date)return;
+
+ settings.lastSent=date;
+ saveSettings();
+
+ const title='🌷 今晚打卡了吗？';
+ const body='打开月度打卡，记录今天的小进步吧！';
+
+ if('Notification' in window && Notification.permission==='granted'){
+  try{
+   new Notification(title,{body});
+  }catch{
+   status(title+' '+body);
+  }
+ }else{
+  status(title+' '+body);
+ }
+}
+
+$('saveReminder').onclick=async()=>{
+ const enabled=$('reminderEnabled').checked;
+ const time=$('reminderTime').value;
+
+ if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+  return status('请选择有效提醒时间');
+
+ settings.enabled=enabled;
+ settings.time=time;
+ saveSettings();
+
+ if(enabled && 'Notification' in window && window.isSecureContext && Notification.permission==='default'){
+  try{
+   await Notification.requestPermission();
+  }catch{}
+ }
+
+ status(enabled?`已保存每天 ${time} 提醒。请保持此页面打开；浏览器关闭后不能保证提醒。`:'已关闭每日提醒');
+
+ checkReminder();
+};
+
+status('浏览器提醒仅在页面打开时检测；关闭页面或锁屏后不保证通知。');
+
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden){
+  render();
+  checkReminder();
+ }
+});
+
+setInterval(()=>{
+ checkReminder();
+
+ const now=new Date();
+
+ if(now.getDate()!==lastDate){
+  lastDate=now.getDate();
+  render();
+ }
+},15000);
+
+let lastDate=new Date().getDate();
+
+renderPalette();
+render();
+checkReminder();
+</script>
+</body>
+</html>
